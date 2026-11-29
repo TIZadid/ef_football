@@ -310,6 +310,31 @@ button[disabled] { cursor: default; }
 .confirm { display: grid; gap: 10px; padding: 12px; border-radius: 12px; background: rgba(138, 21, 23, 0.25); }
 .confirm p { margin: 0; }
 
+/* form this week */
+.form-chip.form-hot { border-color: #e8833a; background: rgba(232, 131, 58, 0.15); }
+.form-chip.form-off { border-color: var(--guest); background: rgba(205, 227, 232, 0.1); }
+.form-chip.form-rusty { border-color: var(--muted); border-style: dashed; }
+.ticket .form-tag { position: absolute; right: 30px; top: 8px; font-size: 15px; }
+.card.is-locked { opacity: 0.55; }
+.card.is-locked .person, .card.is-locked .seg button, .card.is-locked .chip { pointer-events: auto; cursor: not-allowed; }
+
+/* guest edit button: big enough to hit */
+.edit-guest {
+  display: inline-flex; align-items: center; gap: 4px; padding: 6px 12px; border-radius: 999px;
+  background: var(--ink); color: var(--guest); border: 2px solid var(--guest);
+  font-family: var(--cond); font-size: 13px; letter-spacing: 0.04em; text-transform: uppercase; cursor: pointer;
+}
+.ticket.guest.on .edit-guest { background: var(--ink); color: var(--guest); border-color: var(--ink); }
+.ticket .row { flex-wrap: wrap; }
+
+/* locked indicator in the top bar */
+.lock-pill { padding: 6px 10px; border-radius: 999px; background: var(--accent); color: var(--ink); font-family: var(--cond); font-size: 13px; text-transform: uppercase; letter-spacing: 0.03em; white-space: nowrap; margin-left: auto; }
+.lock-pill + .appbar-room { margin-left: 0; }
+
+/* suggest a feature */
+.suggest-link { display: block; margin: 12px 2px 0; font-size: 13px; color: var(--muted); text-decoration: none; }
+.suggest-link b { color: var(--paper); text-decoration: underline; text-underline-offset: 3px; }
+
 /* PIN reset & recovery keys */
 .recovery { display: grid; gap: 6px; margin: 12px 0; padding: 12px; border-radius: 12px; border: 2px dashed currentColor; }
 .recovery .mono { opacity: 0.7; }
@@ -883,6 +908,8 @@ button.tile:active { transform: scale(0.97); }
   .stepper span { font-size: 14px; }
   .appbar nav button { padding: 7px 9px; font-size: 15px; }
   .brand { font-size: 16px; }
+  .lock-pill { font-size: 12px; padding: 5px 8px; }
+  .lock-pill ~ .appbar-room span { max-width: 22vw; }
   .sync span { display: none; }
   .cmp { grid-template-columns: 30px 1fr 64px 1fr 30px; }
 }

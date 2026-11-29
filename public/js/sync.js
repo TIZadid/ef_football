@@ -13,7 +13,7 @@
 export const FIELDS = [
   'settings', 'history', 'together', 'apart', 'match',
   // This week's state: who's in, tonight's guests, the teams and how they're made.
-  'picked', 'guests', 'result', 'format', 'keepers', 'keeperMode', 'lastPicked', 'lastGame', 'newWeek',
+  'picked', 'guests', 'result', 'format', 'keepers', 'keeperMode', 'lastPicked', 'lastGame', 'newWeek', 'form',
 ];
 export const RECENT_SIZE = 12;
 

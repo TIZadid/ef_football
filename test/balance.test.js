@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { balance, evaluate, lineup, BalanceError, isCB, isMid, unknown, suggestKeepers, repeats, teamStats } from '../public/js/balance.js';
+import { balance, evaluate, lineup, BalanceError, isCB, isMid, unknown, suggestKeepers, repeats, teamStats, impact } from '../public/js/balance.js';
 
 let seed = 1;
 const rng = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
@@ -119,7 +119,8 @@ test('lineup fills keeper, CB, MID then strongest', () => {
     P('k', 1, 1, 1, 1, 3, 'GK'), P('cb', 1, 2, 1, 1, 1, 'CB'), P('m', 1, 1, 1, 1, 1, 'MID'), P('w', 3, 1, 2, 2, 1, 'WING')];
   const u = lineup(team, { format: 5 });
   assert.equal(u.keeper.id, 'k');
-  assert.deepEqual(ids(u.starters).sort(), ['cb', 'k', 'm', 's3', 's2'].sort());
+  // The winger who tracks back (w) now outranks the striker who doesn't (s2).
+  assert.deepEqual(ids(u.starters).sort(), ['cb', 'k', 'm', 's3', 'w'].sort());
 });
 
 test('evaluate respects hand-edited starters and keeper', () => {
@@ -250,4 +251,22 @@ test('balance covers the whole squad, bench included', () => {
   const weakBench = B.map((p, i) => (i >= 5 ? { ...p, att: 1, def: 1, phy: 1, fb: 1 } : p));
   const same = evaluate(A, B, {}), worse = evaluate(A, weakBench, {});
   assert.ok(worse.stats[1].expected < same.stats[1].expected);
+});
+
+test('a natural CB is picked as the CB before a better-defending non-CB', () => {
+  const natural = P('nat', 2, 2, 2, 2, 1, 'CB');
+  const strong = P('str', 2, 3, 2, 2, 1, 'MID');
+  const u = lineup([P('gk', 1, 1, 1, 1, 3, 'GK'), natural, strong, P('m', 2, 2, 2, 2, 1, 'MID'), P('s', 3, 1, 2, 2, 1, 'ST'), P('w', 3, 1, 2, 2, 1, 'WING')], { format: 4 });
+  const st = teamStats(u.starters, u.keeper, { format: 4 });
+  const cb = [...st.roles.entries()].find(([, r]) => r.role === 'CB')[0];
+  assert.equal(cb.id, 'nat');
+});
+
+test('ratings count by position: weak attack hardly hurts a CB, tracking back matters for wingers', () => {
+  const cbWeakAtt = P('a', 1, 3, 2, 2, 1, 'CB'), cbStrongAtt = P('b', 3, 3, 2, 2, 1, 'CB');
+  const stWeakAtt = P('c', 1, 3, 2, 2, 1, 'ST'), stStrongAtt = P('d', 3, 3, 2, 2, 1, 'ST');
+  assert.ok(impact(cbStrongAtt) - impact(cbWeakAtt) < impact(stStrongAtt) - impact(stWeakAtt));
+  const wingLazy = P('e', 3, 2, 2, 1, 1, 'WING'), wingWorker = P('f', 3, 2, 2, 3, 1, 'WING');
+  const stLazy = P('g', 3, 2, 2, 1, 1, 'ST'), stWorker = P('h', 3, 2, 2, 3, 1, 'ST');
+  assert.ok(impact(wingWorker) - impact(wingLazy) > impact(stWorker) - impact(stLazy));
 });

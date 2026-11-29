@@ -1,5 +1,5 @@
 import {
-  balance, evaluate, lineup, BalanceError, POSITIONS, suggestKeepers, keeperScore,
+  balance, evaluate, lineup, BalanceError, POSITIONS, suggestKeepers, keeperScore, positionWeights,
 } from './balance.js';
 import { renderShareImage, shareText } from './share.js';
 import { mergeDocs, FIELDS, RECENT_SIZE } from './sync.js';
@@ -121,7 +121,7 @@ const state = {
   sync: 'local', // 'local' | 'syncing' | 'synced' | 'offline'
   session: {
     picked: [], guests: [], together: [], apart: [], keepers: [], keeperMode: 'auto', format: DEFAULT_FORMAT,
-    result: null, lastPicked: [], match: { override: null, off: [] }, view: 'pitch', showRecent: false,
+    result: null, lastPicked: [], match: { override: null, off: [] }, view: 'pitch', showRecent: false, form: {},
     ...store.get('session', {}),
   },
   reveal: false,
@@ -141,17 +141,40 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const posTag = (p) => (p.pos ? `${p.pos}${p.alt ? ` · ${p.alt}` : ''}` : p.guest && hasEmpty(p) ? '?' : 'ANY');
 const keeperLikely = (p) => p.pos === 'GK' || p.alt === 'GK' || p.gk >= 4;
 
-// An overall rating, 40–99, for the player cards.
+// An overall rating, 40–99, for the player cards, judged by position: a CB
+// isn't marked down for weak attack, a winger is credited for tracking back.
 function ovr(p) {
   const r = (k) => p[k] ?? 3;
-  const outfield = 40 + ((r('att') + r('def') + 0.8 * r('phy') + 0.7 * r('fb') - 3.5) / 14) * 59;
+  const w = positionWeights(p);
+  const score = (x) => 1.4 * (w.att * x.att + w.def * x.def + w.fb * x.fb) + 0.8 * x.phy;
+  const lo = score({ att: 1, def: 1, fb: 1, phy: 1 });
+  const hi = score({ att: 5, def: 5, fb: 5, phy: 5 });
+  const outfield = 40 + ((score({ att: r('att'), def: r('def'), fb: r('fb'), phy: r('phy') }) - lo) / (hi - lo)) * 59;
   const keeper = p.pos === 'GK' ? 40 + (((p.gk ?? 2) - 1) / 4) * 59 : 0;
   return Math.round(Math.max(outfield, keeper));
 }
 
 const everyone = () => [...state.pool, ...state.session.guests];
 const byId = (id) => everyone().find((p) => p.id === id);
-const playing = () => resolveAll(state.session.picked.map(byId).filter(Boolean));
+// This week's form, set per player on the Rules screen. It nudges ratings for
+// this game only.
+const FORM = {
+  hot: { icon: '🔥', label: 'On fire', d: { att: 0.7, def: 0.7, phy: 0.7, fb: 0.7 } },
+  off: { icon: '📉', label: 'A bit off', d: { att: -0.7, def: -0.7, phy: -0.5, fb: -0.5 } },
+  rusty: { icon: '🕸️', label: 'Rusty, back after a while', d: { att: -0.5, def: -0.5, phy: -1, fb: -1 } },
+};
+const FORM_ORDER = [null, 'hot', 'off', 'rusty'];
+const formOf = (id) => state.session.form?.[id] ?? null;
+function withForm(players) {
+  return players.map((p) => {
+    const f = FORM[formOf(p.id)];
+    if (!f) return p;
+    const out = { ...p };
+    for (const [k, d] of Object.entries(f.d)) out[k] = Math.min(5, Math.max(1, out[k] + d));
+    return out;
+  });
+}
+const playing = () => withForm(resolveAll(state.session.picked.map(byId).filter(Boolean)));
 const isPlaying = (id) => state.session.picked.includes(id);
 const byName = (a, b) => a.name.localeCompare(b.name);
 
@@ -427,6 +450,7 @@ function rollover() {
     s.picked = [];
     s.guests = [];
     s.keepers = [];
+    s.form = {};
     s.newWeek = true;
   }
   // Teams but no picks (e.g. cleared by mistake): picks follow the teams.
@@ -458,9 +482,17 @@ function appbar() {
   return `
     <header class="appbar">
       <button class="brand" data-go="home" aria-label="Home">Game<span>On</span><i>.</i></button>
+      ${isLocked() ? '<button class="lock-pill" data-go="result" title="This week\'s teams are locked in">🔒 Locked</button>' : ''}
       <button class="appbar-room" data-go="room" aria-label="Room settings"><span>${esc(ROOM?.name || 'Room')}</span><b>#${esc(ROOM?.code || '')}</b></button>
       <button class="sync" data-sync data-state="${state.sync}" title="${SYNC_LABEL[state.sync]}" aria-label="Sync status"><i></i><span>${SYNC_LABEL[state.sync]}</span></button>
     </header>`;
+}
+
+// Redraw the top and bottom bars in place (e.g. after locking the teams).
+function refreshChrome() {
+  const bar = app.querySelector('.appbar');
+  if (bar) bar.outerHTML = appbar();
+  paintTabbar(state.screen);
 }
 
 // ---------- bottom bar ----------
@@ -652,6 +684,7 @@ function home() {
   return el;
 }
 
+const SUGGEST_URL = 'https://github.com/TIZadid/ef_football/issues';
 // Our sister site for finding keepers and opponents.
 const KHELBI_NAKI_URL = 'https://khelbinaki.zlabz.workers.dev';
 
@@ -726,7 +759,8 @@ function homeStatus(mi) {
       <span class="partner-head">Need a goalkeeper, or a team to play against?</span>
       <span class="partner-sub">Bangladesh's free futsal board. No sign-up.</span>
       <span class="partner-cta">Open Khelbi Naki <span aria-hidden="true">↗</span></span>
-    </a>`;
+    </a>
+    <a class="suggest-link" href="${SUGGEST_URL}" target="_blank" rel="noopener" style="--d:5">💡 Got an idea? <b>Suggest a feature</b> ↗</a>`;
 }
 
 function openMatchSheet(mi) {
@@ -854,12 +888,13 @@ function ticket(p, i, selectable = true, recent = false) {
         <span class="ovr">${ovr(p)}${hasEmpty(p) ? '<small>~</small>' : ''}</span>
         <span class="name">${esc(p.name)}</span>
         ${keeperLikely(p) ? '<span class="glove" title="Likely keeper">🧤</span>' : ''}
+        ${selectable && FORM[formOf(p.id)] ? `<span class="form-tag" title="${FORM[formOf(p.id)].label}">${FORM[formOf(p.id)].icon}</span>` : ''}
       </span>
       ${bars(p)}
       <span class="row">
         <span class="pos">${posTag(p)}</span>
         ${recent ? '<span class="pos guest-tag">+ BRING BACK</span>'
-          : p.guest ? '<span class="pos guest-tag" data-edit-guest title="Edit guest">GUEST ✎</span>' : '<span class="barcode"></span>'}
+          : p.guest ? '<span class="pos guest-tag">GUEST</span><span class="edit-guest" role="button" tabindex="0" data-edit-guest aria-label="Edit guest">✎ Edit</span>' : '<span class="barcode"></span>'}
       </span>
     </button>`;
 }
@@ -1035,7 +1070,7 @@ function syncTeamsWithPicks() {
   pushUndo();
   r.teams = r.teams.map((t) => t.filter((id) => picked.has(id)));
   const balanceOf = (teams) => {
-    const all = new Map(resolveAll(teams.flat().map(byId).filter(Boolean)).map((p) => [p.id, p]));
+    const all = new Map(withForm(resolveAll(teams.flat().map(byId).filter(Boolean))).map((p) => [p.id, p]));
     const [A, B] = teams.map((t) => t.map((id) => all.get(id)).filter(Boolean));
     let score = evaluate(A, B, balanceOpts()).balance;
     // House rules come first.
@@ -1127,30 +1162,39 @@ function rules() {
         <h1 class="display title">House rules</h1>
         <span class="mono muted">All optional · skip to Split</span>
       </div>
-      <section class="card" data-keepers style="--d:2"></section>
+      ${isLocked() ? `<div class="banner ok" style="--d:1"><span>🔒 This week's teams are locked in, so the rules can't change. Unlock the teams to edit them.</span><button class="chip" data-go="result">Open teams</button></div>` : ''}
+      <section class="card ${isLocked() ? 'is-locked' : ''}" data-form-card style="--d:2"></section>
+      <section class="card ${isLocked() ? 'is-locked' : ''}" data-keepers style="--d:2"></section>
       <section class="card" style="--d:3">
         <div class="card-head">
           <div><h2>Same team</h2><p class="hint">Always on the same side, e.g. two mates who want to play together.</p></div>
-          <button class="btn small paper" data-add-rule="together">+ Pair</button>
+          ${isLocked() ? '' : '<button class="btn small paper" data-add-rule="together">+ Pair</button>'}
         </div>
         <div class="rules" data-list="together"></div>
       </section>
       <section class="card" style="--d:4">
         <div class="card-head">
           <div><h2>Opposite teams</h2><p class="hint">Never on the same side, e.g. your two best players.</p></div>
-          <button class="btn small paper" data-add-rule="apart">+ Pair</button>
+          ${isLocked() ? '' : '<button class="btn small paper" data-add-rule="apart">+ Pair</button>'}
         </div>
         <div class="rules" data-list="apart"></div>
       </section>
       <div class="dock"><div class="dock-inner">
         <div class="tally"><span class="count">${pad(players.length)}</span><span class="mono muted">${s.format}-a-side</span></div>
-        <button class="btn" data-split>Split ⚡</button>
+        <button class="btn" data-split>${isLocked() ? 'Open teams →' : 'Split ⚡'}</button>
       </div></div>
     </section>`);
 
   const $ = (sel) => el.querySelector(sel);
   let showAllKeepers = false;
   const refresh = () => {
+    // Form this week
+    $('[data-form-card]').innerHTML = `
+      <div class="card-head"><div><h2>Form this week</h2><p class="hint">Tap a player to cycle: normal → 🔥 on fire → 📉 a bit off → 🕸️ rusty (back after a while). It only affects this week.</p></div></div>
+      <div class="people">${players.map((p) => {
+        const f = FORM[formOf(p.id)];
+        return `<button class="person form-chip ${f ? `form-${formOf(p.id)}` : ''}" data-form-id="${p.id}"><span>${f ? `${f.icon} ` : ''}${esc(p.name)}</span><small>${f ? f.label : 'Normal'}</small></button>`;
+      }).join('')}</div>`;
     // Keepers
     const fixed = s.keeperMode !== 'none';
     const pinned = s.keepers.filter(isPlaying);
@@ -1197,6 +1241,19 @@ function rules() {
 
   const samePair = (a, b) => ([x, y]) => (x === a && y === b) || (x === b && y === a);
   el.addEventListener('click', (e) => {
+    if (isLocked() && e.target.closest('[data-k], [data-k-suggest], [data-k-clear], [data-k-all], [data-keeper], [data-add-rule], [data-del], [data-form-id]')) {
+      return toast('Teams are locked. Unlock them to change the rules');
+    }
+    const fb = e.target.closest('[data-form-id]');
+    if (fb) {
+      const id = fb.dataset.formId;
+      const next = FORM_ORDER[(FORM_ORDER.indexOf(formOf(id)) + 1) % FORM_ORDER.length];
+      s.form = { ...(s.form ?? {}) };
+      if (next) s.form[id] = next; else delete s.form[id];
+      save();
+      buzz(8);
+      return refresh();
+    }
     const k = e.target.closest('[data-k]');
     if (k) { s.keeperMode = k.dataset.k; save(); return refresh(); }
     if (e.target.closest('[data-k-suggest]')) { s.keepers = suggestKeepers(players).map((p) => p.id); s.keeperMode = 'auto'; save(); buzz(10); return refresh(); }
@@ -1313,7 +1370,7 @@ function pushUndo() {
 
 function currentResult() {
   const r = state.session.result;
-  const all = new Map(resolveAll(r.teams.flat().map(byId)).map((p) => [p.id, p]));
+  const all = new Map(withForm(resolveAll(r.teams.flat().map(byId))).map((p) => [p.id, p]));
   const teams = r.teams.map((ids) => ids.map((id) => all.get(id)));
   const ev = evaluate(teams[0], teams[1], { ...balanceOpts(), starters: r.starters, goal: r.goal });
   const format = state.session.format;
@@ -1434,6 +1491,7 @@ function result() {
       pushNow();
       paint();
       paintDock();
+      refreshChrome();
       confettiFrom(dock, 26, 0.9);
       buzz([10, 40, 10]);
       return toast('Teams locked in for the week');
@@ -1444,6 +1502,7 @@ function result() {
       pushNow();
       paint();
       paintDock();
+      refreshChrome();
       return toast('Unlocked. You can edit again');
     }
     const pl = e.target.closest('.pl');
@@ -1508,7 +1567,7 @@ function chipHtml(p, keeper, role, t) {
   const tip = isGk ? `Keeper · GK ${p.empty?.includes('gk') ? '?' : p.gk}` : `OVR ${ovr(p)} · ${role === 'SUB' ? 'Sub' : role === 'ANY' ? 'Any position' : POS_LABEL[role] ?? role}`;
   return `<button class="pl pchip ${t ? 'b' : 'a'} ${isGk ? 'gk' : ''}" data-id="${p.id}" data-tip="${esc(tip)}">
     <span class="dot">${isGk ? '🧤' : esc(p.name.slice(0, 1).toUpperCase())}</span>
-    <span class="nm">${esc(p.name)}</span>
+    <span class="nm">${FORM[formOf(p.id)] ? `${FORM[formOf(p.id)].icon} ` : ''}${esc(p.name)}</span>
     <span class="role">${isGk ? `GK${p.empty?.includes('gk') ? '?' : p.gk}` : role === 'ANY' ? 'ANY' : role}</span>
   </button>`;
 }
@@ -2108,7 +2167,7 @@ function gate() {
 // The Room tab: this room, other rooms, joining, creating, leaving.
 function roomScreen() {
   const others = myRooms().filter((r) => r.code !== ROOM.code);
-  const invite = `Join our football room on Game On ⚽\nRoom code: ${ROOM.code}\n(Ask me for the PIN.)\n${location.origin}`;
+  const invite = `Join our football room "${ROOM.name || 'Game On'}" on Game On ⚽\nRoom code: ${ROOM.code}\nPIN: ${ROOM.pin}\n${location.origin}`;
   const el = h(`
     <section class="screen">
       ${appbar()}
@@ -2117,7 +2176,7 @@ function roomScreen() {
         <span class="mono muted">You're in</span>
         <h2 class="room-name">${esc(ROOM.name || `Room ${ROOM.code}`)}</h2>
         <p class="room-code">${esc(ROOM.code)}</p>
-        <p class="hint">Everyone with this code and the PIN sees the same squad, guests and teams.</p>
+        <p class="hint">Everyone with this code and the PIN sees the same squad, guests and teams. The group invite includes both, so only share it with your group.</p>
         <div class="tile-actions">
           <button class="btn paper small" data-copy-code>Copy code</button>
           <button class="btn small" data-copy-invite>Copy group invite</button>
@@ -2161,7 +2220,12 @@ function roomScreen() {
           </div>
         </details>
       </section>
-      <section class="card leave-card" style="--d:7">
+      <section class="card" style="--d:7">
+        <h2>Ideas or problems?</h2>
+        <p class="hint">Tell us what would make Game On better, or report something that's not working.</p>
+        <a class="btn ghost small" href="${SUGGEST_URL}" target="_blank" rel="noopener"><span>💡 Suggest a feature ↗</span></a>
+      </section>
+      <section class="card leave-card" style="--d:8">
         <h2>Leave this room</h2>
         <p class="hint">Takes this device out of <b>${esc(ROOM.name || ROOM.code)}</b>. Nothing is deleted: the squad and teams stay in the room for everyone else, and you can come back with the code and PIN.</p>
         <div data-leave-area><button class="btn ghost small" data-leave-ask><span>Leave room…</span></button></div>
@@ -2199,10 +2263,14 @@ if (!ROOM) {
   app.replaceChildren(gate());
 } else {
   prune();
+  // Housekeeping on old local data (moving to a new week, matching teams to
+  // picks) must not count as fresh edits, or a phone with last week's copy
+  // would overwrite this week's teams for everyone. Snapshot after it, so
+  // only the server's newer copy wins; pullState repeats it on fresh data.
   rollover();
   syncTeamsWithPicks();
-  save();
   takeSnap();
+  persistLocal();
   show(routeFromHash(), false);
   pullState();
 }

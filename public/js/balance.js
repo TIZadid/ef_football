@@ -45,13 +45,27 @@ export const POSITIONS = ['GK', 'CB', 'WING', 'MID', 'ST'];
 const OUTFIELD = ['CB', 'WING', 'MID', 'ST'];
 
 // How much of each rating a role turns into attack / defense.
+// A CB's attack barely matters; defense matters most for CBs and mids;
+// wingers are judged on tracking back as well as attack.
 const ROLE = {
-  CB: { att: 0.3, def: 1.0, fb: 0.3 },
-  WING: { att: 0.9, def: 0.45, fb: 0.5 },
-  MID: { att: 0.65, def: 0.7, fb: 0.5 },
-  ST: { att: 1.0, def: 0.25, fb: 0.35 },
+  CB: { att: 0.15, def: 1.0, fb: 0.3 },
+  WING: { att: 0.9, def: 0.35, fb: 0.8 },
+  MID: { att: 0.65, def: 0.7, fb: 0.55 },
+  ST: { att: 1.0, def: 0.2, fb: 0.3 },
   ANY: { att: 0.7, def: 0.6, fb: 0.45 },
 };
+const MAIN_SHARE = 0.7; // main position 70%, backup 30%
+
+// How much each rating counts for this player in `role`, blended with their
+// other position (main or backup) so versatile players get credit for both.
+export function positionWeights(p, role = OUTFIELD.includes(p.pos) ? p.pos : 'ANY') {
+  const other = [p.pos, p.alt].find((x) => OUTFIELD.includes(x) && x !== role);
+  const a = ROLE[role] ?? ROLE.ANY;
+  if (!other) return a;
+  const b = ROLE[other];
+  const mix = (k) => MAIN_SHARE * a[k] + (1 - MAIN_SHARE) * b[k];
+  return { att: mix('att'), def: mix('def'), fb: mix('fb') };
+}
 
 const W = {
   strength: 5, // expected strength gap: the main thing
@@ -81,7 +95,12 @@ export const plays = (p, pos) => (p.pos === pos ? 1 : p.alt === pos ? 0.5 : 0);
 export const isCB = (p) => p.def >= 4 || plays(p, 'CB') > 0;
 export const isMid = (p) => plays(p, 'MID') > 0;
 // Role-free individual quality, used for star balance and picking starters.
-export const impact = (p) => val(p.att) + val(p.def) + 0.8 * val(p.phy) + 0.7 * val(p.fb);
+// A player's individual quality, judged by their positions: a CB isn't
+// marked down for weak attack, a striker isn't for weak defense.
+export const impact = (p) => {
+  const w = positionWeights(p);
+  return 1.4 * (w.att * val(p.att) + w.def * val(p.def) + w.fb * val(p.fb)) + 0.8 * val(p.phy);
+};
 // 0 for a fully rated player, 1 when every stat is empty. (No position on its
 // own isn't unknown: it just means the player has no set role.)
 export const unknown = (p) => (p.empty?.length ?? 0) / 5;
@@ -145,7 +164,8 @@ export function assignRoles(outfield) {
     const p = cands.sort((a, b) => rank(b) - rank(a))[0];
     roles.set(p, { role, fit: fitOf(p) });
   };
-  cover('CB', isCB, (p) => (plays(p, 'CB') ? 0.9 : 0.85), (p) => val(p.def) * 2 + plays(p, 'CB'));
+  // Someone who plays CB always comes before someone who just defends well.
+  cover('CB', isCB, (p) => (plays(p, 'CB') ? 0.9 : 0.85), (p) => plays(p, 'CB') * 10 + val(p.def));
   cover('MID', isMid, () => 0.9, (p) => impact(p));
   return roles;
 }
@@ -171,7 +191,7 @@ export function lineup(team, { format = 5, keeperMode = 'auto', keepers = [] } =
 }
 
 function outfieldValue(p, role, fit) {
-  const w = ROLE[role];
+  const w = role === 'ANY' ? ROLE.ANY : positionWeights(p, role);
   return {
     atk: fit * (w.att * val(p.att) + 0.15 * val(p.phy)),
     def: fit * (w.def * val(p.def) + w.fb * val(p.fb)),
