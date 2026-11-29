@@ -1427,6 +1427,7 @@ function result() {
           <span class="mono muted">squad<br>balance</span>
         </div>
         <div class="odds-bar"><i style="--a:${r.balance}%"></i></div>
+        <p class="balance-note">Whole squads, subs included. Ratings count by each player's positions${Object.keys(s.form ?? {}).some(isPlaying) ? ', plus this week\'s form' : ''}.</p>
       </div>
       <div class="view-row">
         <div class="seg view-toggle">
