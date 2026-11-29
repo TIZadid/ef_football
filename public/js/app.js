@@ -1,5 +1,5 @@
 import {
-  balance, evaluate, lineup, BalanceError, POSITIONS, suggestKeepers, keeperScore, positionWeights,
+  balance, evaluate, lineup, BalanceError, POSITIONS, suggestKeepers, keeperScore, impact, val,
 } from './balance.js';
 import { renderShareImage, shareText } from './share.js';
 import { mergeDocs, FIELDS, RECENT_SIZE } from './sync.js';
@@ -141,16 +141,18 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const posTag = (p) => (p.pos ? `${p.pos}${p.alt ? ` · ${p.alt}` : ''}` : p.guest && hasEmpty(p) ? '?' : 'ANY');
 const keeperLikely = (p) => p.pos === 'GK' || p.alt === 'GK' || p.gk >= 4;
 
-// An overall rating, 40–99, for the player cards, judged by position: a CB
-// isn't marked down for weak attack, a winger is credited for tracking back.
+// An overall rating, 40–99, for the player cards, from the same model as the
+// balancing: equal ratings give equal OVRs; weakness in what a position
+// doesn't need is mostly forgiven.
+// Scale 50–99 from the true bottom (all 1s) to the top (all 5s): one step in a
+// rating moves the overall by about 2.5–3.5 points, so close players stay close.
+const IMPACT_LO = 3.5 * val(1);
+const IMPACT_HI = 3.5 * val(5);
 function ovr(p) {
   const r = (k) => p[k] ?? 3;
-  const w = positionWeights(p);
-  const score = (x) => 1.4 * (w.att * x.att + w.def * x.def + w.fb * x.fb) + 0.8 * x.phy;
-  const lo = score({ att: 1, def: 1, fb: 1, phy: 1 });
-  const hi = score({ att: 5, def: 5, fb: 5, phy: 5 });
-  const outfield = 40 + ((score({ att: r('att'), def: r('def'), fb: r('fb'), phy: r('phy') }) - lo) / (hi - lo)) * 59;
-  const keeper = p.pos === 'GK' ? 40 + (((p.gk ?? 2) - 1) / 4) * 59 : 0;
+  const q = impact({ ...p, att: r('att'), def: r('def'), phy: r('phy'), fb: r('fb') });
+  const outfield = 50 + Math.min(1, Math.max(0, (q - IMPACT_LO) / (IMPACT_HI - IMPACT_LO))) * 49;
+  const keeper = p.pos === 'GK' ? 50 + (((p.gk ?? 2) - 1) / 4) * 49 : 0;
   return Math.round(Math.max(outfield, keeper));
 }
 

@@ -45,40 +45,43 @@ export const POSITIONS = ['GK', 'CB', 'WING', 'MID', 'ST'];
 const OUTFIELD = ['CB', 'WING', 'MID', 'ST'];
 
 // How much of each rating a role turns into attack / defense.
-// A CB's attack barely matters; defense matters most for CBs and mids;
-// wingers are judged on tracking back as well as attack.
-const ROLE = {
-  CB: { att: 0.15, def: 1.0, fb: 0.3 },
-  WING: { att: 0.9, def: 0.35, fb: 0.8 },
-  MID: { att: 0.65, def: 0.7, fb: 0.55 },
-  ST: { att: 1.0, def: 0.2, fb: 0.3 },
-  ANY: { att: 0.7, def: 0.6, fb: 0.45 },
+// How much each rating matters for a position (0–1). Being good at
+// something always counts in full; being weak at something your position
+// doesn't need is forgiven in proportion. A CB's weak attack, a striker's
+// weak defense and a non-winger who doesn't track back are mostly excused;
+// wingers must track back, CBs and mids must defend.
+const NEED = {
+  CB: { att: 0.15, def: 1, fb: 0.5 },
+  WING: { att: 0.9, def: 0.35, fb: 1 },
+  MID: { att: 0.65, def: 0.85, fb: 0.7 },
+  ST: { att: 1, def: 0.15, fb: 0.3 },
+  ANY: { att: 0.7, def: 0.7, fb: 0.7 },
 };
 const MAIN_SHARE = 0.7; // main position 70%, backup 30%
-// Every position's weights add up to the same total: position decides which
-// ratings matter, never how much a player is worth overall. Two players with
-// identical ratings only differ where their strengths fit their positions.
-const WEIGHT_TOTAL = 2;
-const normalise = (w) => {
-  const sum = w.att + w.def + w.fb;
-  return { att: (w.att * WEIGHT_TOTAL) / sum, def: (w.def * WEIGHT_TOTAL) / sum, fb: (w.fb * WEIGHT_TOTAL) / sum };
-};
 
-// How much each rating counts for this player in `role`, blended with their
-// other position (main or backup) so versatile players get credit for both.
-export function positionWeights(p, role = OUTFIELD.includes(p.pos) ? p.pos : 'ANY') {
+// How much each rating matters for this player, blending their main
+// position with their backup (or, when playing their backup, the other way).
+export function positionNeeds(p, role = OUTFIELD.includes(p.pos) ? p.pos : 'ANY') {
+  const a = NEED[role] ?? NEED.ANY;
   const other = [p.pos, p.alt].find((x) => OUTFIELD.includes(x) && x !== role);
-  const a = normalise(ROLE[role] ?? ROLE.ANY);
   if (!other) return a;
-  const b = normalise(ROLE[other]);
+  const b = NEED[other];
   const mix = (k) => MAIN_SHARE * a[k] + (1 - MAIN_SHARE) * b[k];
   return { att: mix('att'), def: mix('def'), fb: mix('fb') };
+}
+
+// Ratings after forgiving shortfalls below average in what the position
+// doesn't need. Anything at or above average counts as it is.
+export function effective(p, role) {
+  const need = positionNeeds(p, role);
+  const fix = (k) => (p[k] >= MID_RATING ? p[k] : p[k] + (1 - need[k]) * (MID_RATING - p[k]));
+  return { att: fix('att'), def: fix('def'), fb: fix('fb'), phy: p.phy };
 }
 
 const W = {
   strength: 5, // expected strength gap: the main thing
   atk: 1,
-  back: 1,
+  back: 1.5,
   eng: 0.6,
   stars: 0.3, // player-impact gap for the top three, best vs best
   top: 0.6, // best player vs best player
@@ -105,9 +108,11 @@ export const isMid = (p) => plays(p, 'MID') > 0;
 // Role-free individual quality, used for star balance and picking starters.
 // A player's individual quality, judged by their positions: a CB isn't
 // marked down for weak attack, a striker isn't for weak defense.
+// A player's individual quality. Two players with the same ratings score the
+// same unless one is weak somewhere their position actually needs.
 export const impact = (p) => {
-  const w = positionWeights(p);
-  return 1.4 * (w.att * val(p.att) + w.def * val(p.def) + w.fb * val(p.fb)) + 0.8 * val(p.phy);
+  const e = effective(p);
+  return val(e.att) + val(e.def) + 0.7 * val(e.fb) + 0.8 * val(e.phy);
 };
 // 0 for a fully rated player, 1 when every stat is empty. (No position on its
 // own isn't unknown: it just means the player has no set role.)
@@ -198,12 +203,31 @@ export function lineup(team, { format = 5, keeperMode = 'auto', keepers = [] } =
   return { starters, subs: team.filter((p) => !chosen.has(p)), keeper };
 }
 
+// Where a position's quality goes: a striker's mostly into the team's attack,
+// a CB's mostly into its defense. This only splits a player's total; it
+// never changes how much they add overall.
+const DEPLOY = {
+  CB: { att: 0.3, def: 1, fb: 0.5 },
+  WING: { att: 0.9, def: 0.4, fb: 0.8 },
+  MID: { att: 0.65, def: 0.75, fb: 0.6 },
+  ST: { att: 1, def: 0.25, fb: 0.35 },
+  ANY: { att: 0.7, def: 0.65, fb: 0.55 },
+};
+
+// What a player adds to each team unit. The total comes from their effective
+// ratings (strengths in full, unneeded weaknesses forgiven); their role only
+// decides how it splits between attack and defense.
 function outfieldValue(p, role, fit) {
-  const w = role === 'ANY' ? normalise(ROLE.ANY) : positionWeights(p, role);
+  const e = effective(p, role === 'ANY' ? undefined : role);
+  const d = DEPLOY[role] ?? DEPLOY.ANY;
+  const total = val(e.att) + 0.15 * val(e.phy) + 0.65 * val(e.def) + 0.55 * val(e.fb);
+  const rawAtk = d.att * val(e.att) + 0.15 * val(e.phy);
+  const rawDef = d.def * val(e.def) + d.fb * val(e.fb);
+  const scale = total / (rawAtk + rawDef);
   return {
-    atk: fit * (w.att * val(p.att) + 0.15 * val(p.phy)),
-    def: fit * (w.def * val(p.def) + w.fb * val(p.fb)),
-    eng: 0.6 * val(p.phy) + 0.4 * val(p.fb),
+    atk: fit * rawAtk * scale,
+    def: fit * rawDef * scale,
+    eng: 0.6 * val(e.phy) + 0.4 * val(p.fb),
   };
 }
 

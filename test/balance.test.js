@@ -279,11 +279,14 @@ test('identical even ratings give the same quality whatever the positions', () =
   assert.ok(Math.abs(impact(talha) - impact(cb)) < 1e-9);
 });
 
-test('uneven ratings favour the position that fits them', () => {
-  const attacker = { att: 5, def: 3, phy: 3, fb: 3, gk: 1, alt: 'MID' };
-  const worker = { att: 3, def: 4, phy: 3, fb: 5, gk: 1, alt: 'MID' };
-  const asSt = (r) => impact({ ...r, id: 's', pos: 'ST' });
-  const asWing = (r) => impact({ ...r, id: 'w', pos: 'WING' });
-  assert.ok(asSt(attacker) > asWing(attacker), 'a strong attacker rates higher as a striker');
-  assert.ok(asWing(worker) > asSt(worker), 'a hard worker rates higher as a winger');
+test('strengths count in full; weaknesses a position doesn\'t need are forgiven', () => {
+  // Same ratings, all at or above average: equal, whatever the positions.
+  const strong = { att: 5, def: 3, phy: 3, fb: 5, gk: 1, alt: 'MID' };
+  assert.ok(Math.abs(impact({ ...strong, pos: 'ST' }) - impact({ ...strong, pos: 'WING' })) < 1e-9);
+  // Weak tracking back: excused for a striker, not for a winger.
+  const lazy = { att: 4, def: 3, phy: 3, fb: 1, gk: 1, alt: 'MID' };
+  assert.ok(impact({ ...lazy, pos: 'ST' }) > impact({ ...lazy, pos: 'WING' }));
+  // Weak attack: excused for a CB, not for a striker.
+  const blunt = { att: 1, def: 4, phy: 3, fb: 3, gk: 1, alt: null };
+  assert.ok(impact({ ...blunt, pos: 'CB' }) > impact({ ...blunt, pos: 'ST' }));
 });
