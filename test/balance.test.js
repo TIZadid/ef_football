@@ -119,8 +119,8 @@ test('lineup fills keeper, CB, MID then strongest', () => {
     P('k', 1, 1, 1, 1, 3, 'GK'), P('cb', 1, 2, 1, 1, 1, 'CB'), P('m', 1, 1, 1, 1, 1, 'MID'), P('w', 3, 1, 2, 2, 1, 'WING')];
   const u = lineup(team, { format: 5 });
   assert.equal(u.keeper.id, 'k');
-  // The winger who tracks back (w) now outranks the striker who doesn't (s2).
-  assert.deepEqual(ids(u.starters).sort(), ['cb', 'k', 'm', 's3', 'w'].sort());
+  // s2 (top physicality) edges w; every position carries the same total weight.
+  assert.deepEqual(ids(u.starters).sort(), ['cb', 'k', 'm', 's3', 's2'].sort());
 });
 
 test('evaluate respects hand-edited starters and keeper', () => {
@@ -269,4 +269,21 @@ test('ratings count by position: weak attack hardly hurts a CB, tracking back ma
   const wingLazy = P('e', 3, 2, 2, 1, 1, 'WING'), wingWorker = P('f', 3, 2, 2, 3, 1, 'WING');
   const stLazy = P('g', 3, 2, 2, 1, 1, 'ST'), stWorker = P('h', 3, 2, 2, 3, 1, 'ST');
   assert.ok(impact(wingWorker) - impact(wingLazy) > impact(stWorker) - impact(stLazy));
+});
+
+test('identical even ratings give the same quality whatever the positions', () => {
+  const talha = P('talha', 2, 2, 2, 2, 1, 'WING', 'MID');
+  const nawshad = P('nawshad', 2, 2, 2, 2, 1, 'ST', 'MID');
+  const cb = P('cb', 2, 2, 2, 2, 1, 'CB');
+  assert.ok(Math.abs(impact(talha) - impact(nawshad)) < 1e-9);
+  assert.ok(Math.abs(impact(talha) - impact(cb)) < 1e-9);
+});
+
+test('uneven ratings favour the position that fits them', () => {
+  const attacker = { att: 5, def: 3, phy: 3, fb: 3, gk: 1, alt: 'MID' };
+  const worker = { att: 3, def: 4, phy: 3, fb: 5, gk: 1, alt: 'MID' };
+  const asSt = (r) => impact({ ...r, id: 's', pos: 'ST' });
+  const asWing = (r) => impact({ ...r, id: 'w', pos: 'WING' });
+  assert.ok(asSt(attacker) > asWing(attacker), 'a strong attacker rates higher as a striker');
+  assert.ok(asWing(worker) > asSt(worker), 'a hard worker rates higher as a winger');
 });

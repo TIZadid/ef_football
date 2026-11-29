@@ -55,14 +55,22 @@ const ROLE = {
   ANY: { att: 0.7, def: 0.6, fb: 0.45 },
 };
 const MAIN_SHARE = 0.7; // main position 70%, backup 30%
+// Every position's weights add up to the same total: position decides which
+// ratings matter, never how much a player is worth overall. Two players with
+// identical ratings only differ where their strengths fit their positions.
+const WEIGHT_TOTAL = 2;
+const normalise = (w) => {
+  const sum = w.att + w.def + w.fb;
+  return { att: (w.att * WEIGHT_TOTAL) / sum, def: (w.def * WEIGHT_TOTAL) / sum, fb: (w.fb * WEIGHT_TOTAL) / sum };
+};
 
 // How much each rating counts for this player in `role`, blended with their
 // other position (main or backup) so versatile players get credit for both.
 export function positionWeights(p, role = OUTFIELD.includes(p.pos) ? p.pos : 'ANY') {
   const other = [p.pos, p.alt].find((x) => OUTFIELD.includes(x) && x !== role);
-  const a = ROLE[role] ?? ROLE.ANY;
+  const a = normalise(ROLE[role] ?? ROLE.ANY);
   if (!other) return a;
-  const b = ROLE[other];
+  const b = normalise(ROLE[other]);
   const mix = (k) => MAIN_SHARE * a[k] + (1 - MAIN_SHARE) * b[k];
   return { att: mix('att'), def: mix('def'), fb: mix('fb') };
 }
@@ -191,7 +199,7 @@ export function lineup(team, { format = 5, keeperMode = 'auto', keepers = [] } =
 }
 
 function outfieldValue(p, role, fit) {
-  const w = role === 'ANY' ? ROLE.ANY : positionWeights(p, role);
+  const w = role === 'ANY' ? normalise(ROLE.ANY) : positionWeights(p, role);
   return {
     atk: fit * (w.att * val(p.att) + 0.15 * val(p.phy)),
     def: fit * (w.def * val(p.def) + w.fb * val(p.fb)),
