@@ -384,12 +384,50 @@ function balanceOpts() {
 }
 
 let toastTimer;
-function toast(msg) {
+function toast(msg, action) {
   const t = document.getElementById('toast');
-  t.textContent = msg;
+  t.replaceChildren(document.createTextNode(msg));
+  t.classList.toggle('has-action', Boolean(action));
+  if (action) {
+    const b = document.createElement('button');
+    b.className = 'toast-action';
+    b.textContent = action.label;
+    b.addEventListener('click', () => { t.classList.remove('show'); action.run(); }, { once: true });
+    t.append(b);
+  }
   t.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('show'), 1900);
+  toastTimer = setTimeout(() => t.classList.remove('show'), action ? 6000 : 1900);
+}
+
+// Remove a regular or a guest straight away, with Undo in the toast.
+function removeWithUndo(id) {
+  const s = state.session;
+  const p = byId(id) ?? state.recent.find((g) => g.id === id);
+  if (!p) return;
+  if (isLocked() && s.result?.teams.flat().includes(id)) return toast(`${p.name} is in the locked teams. Unlock them first`);
+  const before = {
+    pool: state.pool.slice(), guests: s.guests.slice(), recent: state.recent.slice(), picked: s.picked.slice(),
+    together: s.together.slice(), apart: s.apart.slice(), keepers: s.keepers.slice(), form: { ...(s.form ?? {}) },
+  };
+  // Take them out of tonight first, so the teams update instead of resetting.
+  if (isPlaying(id)) { s.picked = s.picked.filter((x) => x !== id); syncTeamsWithPicks(); }
+  state.pool = state.pool.filter((x) => x.id !== id);
+  s.guests = s.guests.filter((x) => x.id !== id);
+  state.recent = state.recent.filter((x) => x.id !== id);
+  prune();
+  refreshScreen();
+  toast(`${p.name} removed`, {
+    label: 'Undo',
+    run: () => {
+      state.pool = before.pool; s.guests = before.guests; state.recent = before.recent;
+      Object.assign(s, { picked: before.picked, together: before.together, apart: before.apart, keepers: before.keepers, form: before.form });
+      syncTeamsWithPicks();
+      save();
+      refreshScreen();
+      toast(`${p.name} is back`);
+    },
+  });
 }
 
 function bump(el) {
@@ -475,8 +513,6 @@ function teamsStatus() {
 const changeText = ({ added, removed }) => [added && `${added} added`, removed && `${removed} removed`].filter(Boolean).join(', ');
 
 // ---------- shared bits ----------
-const bars = (p) => `<div class="bars">${RATINGS.map(([k, short]) => `
-  <div class="${isEmpty(p, k) ? 'unk' : ''}"><span>${short}</span><p>${isEmpty(p, k) ? '<i></i><b>?</b><i></i>' : [1, 2, 3, 4, 5].map((n) => `<i class="${p[k] >= n ? 'f' : ''}"></i>`).join('')}</p></div>`).join('')}</div>`;
 
 // Top bar: brand, which room you're in, and the save status. Navigation
 // lives in the bottom bar.
@@ -836,9 +872,11 @@ function squad() {
     const list = state.pool
       .filter((p) => p.name.toLowerCase().includes(query))
       .sort(sort === 'ovr' ? (a, b) => ovr(b) - ovr(a) || byName(a, b) : byName);
-    grid.innerHTML = list.map((p, i) => ticket(p, i, false)).join('') + '<button class="add-tile" data-add><b>+</b>Player</button>';
+    grid.innerHTML = list.map((p, i) => ticket(p, i, false)).join('') + '<button class="add-tile" data-add><b>+</b>Add player</button>';
   };
   el.addEventListener('click', (e) => {
+    const rm = e.target.closest('[data-remove]');
+    if (rm) return removeWithUndo(rm.closest('.ticket').dataset.id);
     const t = e.target.closest('.ticket');
     if (t) return openPlayerSheet({ player: byId(t.dataset.id) });
     if (e.target.closest('[data-add]')) return openPlayerSheet({});
@@ -881,22 +919,25 @@ async function importSquad(e) {
 }
 
 // ---------- tickets ----------
-function ticket(p, i, selectable = true, recent = false) {
+// A one-line player row: tick, OVR, name, positions, and quick actions.
+function ticket(p, i, selectable = true) {
   const on = selectable && isPlaying(p.id);
+  const f = selectable ? FORM[formOf(p.id)] : null;
+  const removable = !selectable || p.guest;
+  const meta = [
+    `<span class="pos">${posTag(p)}</span>`,
+    keeperLikely(p) ? '<span title="Likely keeper">🧤</span>' : '',
+    f ? `<span title="${f.label}">${f.icon}</span>` : '',
+    p.guest ? '<span class="guest-tag">Guest</span>' : '',
+  ].join('');
   return `
-    <button class="ticket ${on ? 'on' : ''} ${p.guest ? 'guest' : ''} ${recent ? 'recent' : ''}" data-id="${p.id}" style="--i:${Math.min(i, 20)}" ${selectable ? `aria-pressed="${on}"` : ''}>
-      ${selectable ? '<span class="stamp">IN</span>' : ''}
-      <span class="top">
-        <span class="ovr">${ovr(p)}${hasEmpty(p) ? '<small>~</small>' : ''}</span>
-        <span class="name">${esc(p.name)}</span>
-        ${keeperLikely(p) ? '<span class="glove" title="Likely keeper">🧤</span>' : ''}
-        ${selectable && FORM[formOf(p.id)] ? `<span class="form-tag" title="${FORM[formOf(p.id)].label}">${FORM[formOf(p.id)].icon}</span>` : ''}
-      </span>
-      ${bars(p)}
-      <span class="row">
-        <span class="pos">${posTag(p)}</span>
-        ${recent ? '<span class="pos guest-tag">+ BRING BACK</span>'
-          : p.guest ? '<span class="pos guest-tag">GUEST</span><span class="edit-guest" role="button" tabindex="0" data-edit-guest aria-label="Edit guest">✎ Edit</span>' : '<span class="barcode"></span>'}
+    <button class="ticket ${on ? 'on' : ''} ${p.guest ? 'guest' : ''}" data-id="${p.id}" style="--i:${Math.min(i, 20)}" ${selectable ? `aria-pressed="${on}"` : ''}>
+      ${selectable ? '<span class="tick" aria-hidden="true"></span>' : ''}
+      <span class="ovr">${ovr(p)}${hasEmpty(p) ? '<small>~</small>' : ''}</span>
+      <span class="who"><span class="name">${esc(p.name)}</span><span class="meta">${meta}</span></span>
+      <span class="row-actions">
+        ${selectable && p.guest ? '<span class="row-btn" role="button" tabindex="0" data-edit-guest aria-label="Edit guest">✎</span>' : ''}
+        ${removable ? `<span class="row-btn danger" role="button" tabindex="0" data-remove aria-label="Remove ${esc(p.name)}">✕</span>` : ''}
       </span>
     </button>`;
 }
@@ -952,7 +993,7 @@ function pick() {
       </div>
       <div class="grid" style="--d:3">
         ${list.map((p, i) => ticket(p, i)).join('')}
-        <button class="add-tile" data-guest><b>+</b>Guest</button>
+        <button class="add-tile" data-guest><b>+</b>Add guest</button>
       </div>
       ${state.pool.length ? '' : `<div class="empty" style="--d:4;margin-top:14px"><p class="muted">No squad yet. Add guests, or set up your regulars.</p><button class="btn small paper" data-go="squad">Set up squad</button></div>`}
       <div class="dock"><div class="dock-inner">
@@ -1015,6 +1056,8 @@ function pick() {
       window.scrollTo(0, y);
       return;
     }
+    const rm = e.target.closest('[data-remove]');
+    if (rm) return removeWithUndo(rm.closest('.ticket').dataset.id);
     const t = e.target.closest('.ticket');
     if (t && isLocked()) return toast('Teams are locked. Unlock them to change who\'s in');
     if (t) {
@@ -1835,13 +1878,8 @@ function openPlayerSheet({ player = null, guest = false }) {
       return;
     }
     if (e.target.closest('[data-del]')) {
-      state.pool = state.pool.filter((p) => p.id !== player.id);
-      state.session.guests = state.session.guests.filter((p) => p.id !== player.id);
-      if (player.guest) state.recent = state.recent.filter((p) => p.id !== player.id);
-      prune();
       closeSheet();
-      toast(`${player.name} removed`);
-      return show(routeFromHash(), false);
+      return setTimeout(() => removeWithUndo(player.id), 300);
     }
     if (e.target.closest('[data-save]')) {
       draft.name = input.value.trim().toUpperCase();
