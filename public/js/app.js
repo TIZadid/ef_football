@@ -919,26 +919,32 @@ async function importSquad(e) {
 }
 
 // ---------- tickets ----------
-// A one-line player row: tick, OVR, name, positions, and quick actions.
+// Stat bars on player cards: five pips per rating, a dashed line when unknown.
+const bars = (p) => `<span class="bars">${RATINGS.map(([k, short]) => `
+  <span class="${isEmpty(p, k) ? 'unk' : ''}"><span>${short}</span><p>${isEmpty(p, k) ? '<i></i><b>?</b><i></i>' : [1, 2, 3, 4, 5].map((n) => `<i class="${p[k] >= n ? 'f' : ''}"></i>`).join('')}</p></span>`).join('')}</span>`;
+
+// A player card, one per row: OVR and name with positions underneath, the
+// stat bars alongside, the IN stamp when picked, and quick actions.
 function ticket(p, i, selectable = true) {
   const on = selectable && isPlaying(p.id);
   const f = selectable ? FORM[formOf(p.id)] : null;
   const removable = !selectable || p.guest;
-  const meta = [
-    `<span class="pos">${posTag(p)}</span>`,
-    keeperLikely(p) ? '<span title="Likely keeper">🧤</span>' : '',
-    f ? `<span title="${f.label}">${f.icon}</span>` : '',
-    p.guest ? '<span class="guest-tag">Guest</span>' : '',
+  const actions = [
+    selectable && p.guest ? '<span class="row-btn" role="button" tabindex="0" data-edit-guest aria-label="Edit guest">✎</span>' : '',
+    removable ? `<span class="row-btn danger" role="button" tabindex="0" data-remove aria-label="Remove ${esc(p.name)}">✕</span>` : '',
   ].join('');
   return `
     <button class="ticket ${on ? 'on' : ''} ${p.guest ? 'guest' : ''}" data-id="${p.id}" style="--i:${Math.min(i, 20)}" ${selectable ? `aria-pressed="${on}"` : ''}>
-      ${selectable ? '<span class="tick" aria-hidden="true"></span>' : ''}
       <span class="ovr">${ovr(p)}${hasEmpty(p) ? '<small>~</small>' : ''}</span>
-      <span class="who"><span class="name">${esc(p.name)}</span><span class="meta">${meta}</span></span>
-      <span class="row-actions">
-        ${selectable && p.guest ? '<span class="row-btn" role="button" tabindex="0" data-edit-guest aria-label="Edit guest">✎</span>' : ''}
-        ${removable ? `<span class="row-btn danger" role="button" tabindex="0" data-remove aria-label="Remove ${esc(p.name)}">✕</span>` : ''}
+      <span class="tline">
+        <span class="name">${esc(p.name)}</span>
+        <span class="pos">${posTag(p)}</span>
+        ${keeperLikely(p) ? '<span class="glove" title="Likely keeper">🧤</span>' : ''}
+        ${f ? `<span class="form-tag" title="${f.label}">${f.icon}</span>` : ''}
+        ${p.guest ? '<span class="guest-tag">Guest</span>' : ''}
       </span>
+      ${bars(p)}
+      <span class="side">${selectable ? '<span class="stamp">IN</span>' : ''}${actions}</span>
     </button>`;
 }
 
